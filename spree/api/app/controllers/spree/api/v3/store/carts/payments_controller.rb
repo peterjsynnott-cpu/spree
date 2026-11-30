@@ -46,11 +46,12 @@ module Spree
                 )
               end
 
-              amount = params[:amount].presence || @cart.total_minus_store_credits
+              amount = money_param(:amount, @cart.currency)
+              raise Spree::Money::InvalidFormat.new('must be greater than 0', field: :amount) unless amount.nil? || amount.positive?
 
               @payment = @cart.payments.build(
                 payment_method: payment_method,
-                amount: amount,
+                amount: amount || @cart.total_minus_store_credits,
                 metadata: params[:metadata].present? ? params[:metadata].to_unsafe_h : {}
               )
 

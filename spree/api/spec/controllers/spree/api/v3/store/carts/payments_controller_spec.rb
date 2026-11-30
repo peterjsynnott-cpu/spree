@@ -31,6 +31,31 @@ RSpec.describe Spree::Api::V3::Store::Carts::PaymentsController, type: :controll
       expect(json_response['amount']).to eq('5.00')
     end
 
+    it 'defaults the amount to the cart total minus store credits' do
+      post :create, params: { cart_id: order.prefixed_id, payment_method_id: check_payment_method.prefixed_id }
+
+      expect(response).to have_http_status(:created)
+      expect(json_response['amount']).to eq(Spree::Money::Rounding.format(order.total_minus_store_credits, order.currency))
+    end
+
+    ['-50.00', '0', '0.00', 'abc', '5,00', '5.001'].each do |amount|
+      it "refuses the amount #{amount.inspect} with invalid_money_format" do
+        post :create, params: { cart_id: order.prefixed_id, payment_method_id: check_payment_method.prefixed_id, amount: amount }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json_response['error']['code']).to eq('invalid_money_format')
+        expect(json_response['error']['details']).to have_key('amount')
+        expect(order.payments.reload).to be_empty
+      end
+    end
+
+    it 'refuses an amount sent as a JSON number' do
+      post :create, params: { cart_id: order.prefixed_id, payment_method_id: check_payment_method.prefixed_id, amount: 5 }, as: :json
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json_response['error']['code']).to eq('invalid_money_format')
+    end
+
     it 'creates a payment with metadata' do
       post :create, params: {
         cart_id: order.prefixed_id,

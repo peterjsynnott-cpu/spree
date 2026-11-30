@@ -39,6 +39,26 @@ RSpec.describe Spree::Api::V3::Store::Customer::PaymentSetupSessionsController, 
 
         expect(response).to have_http_status(:not_found)
       end
+
+      it 'does not accept a staff-only payment method' do
+        payment_method.update!(storefront_visible: false)
+
+        expect do
+          post :create, params: { payment_method_id: payment_method.prefixed_id }
+        end.not_to change(Spree::PaymentSetupSession, :count)
+
+        expect(response).to have_http_status(:not_found)
+      end
+
+      it 'does not accept an inactive payment method' do
+        payment_method.update!(active: false)
+
+        expect do
+          post :create, params: { payment_method_id: payment_method.prefixed_id }
+        end.not_to change(Spree::PaymentSetupSession, :count)
+
+        expect(response).to have_http_status(:not_found)
+      end
     end
 
     context 'without authentication' do
