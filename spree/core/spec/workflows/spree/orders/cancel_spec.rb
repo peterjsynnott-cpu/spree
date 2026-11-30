@@ -233,6 +233,32 @@ module Spree
       end
     end
 
+    # A partial refund leaves a store credit payment completed, so cancelling
+    # the order settles it again: only what the refund left is given back.
+    describe 'settling a store credit payment refunded in part' do
+      let(:order) { create(:completed_order_with_totals) }
+      let(:store_credit) { create(:store_credit, store: order.store, customer: order.customer, amount: order.total) }
+      let!(:payment) do
+        create(:store_credit_payment, order: order, source: store_credit, amount: order.total, status: 'checkout')
+      end
+
+      before do
+        auth_code = store_credit.authorize(order.total, order.currency)
+        store_credit.capture(order.total, auth_code, order.currency)
+        payment.update_columns(response_code: auth_code, status: 'completed')
+        expect(Spree.refund_create_workflow.call(payment: payment, amount: BigDecimal('20'))).to be_success
+      end
+
+      it 'gives back only the remainder and cancels the order' do
+        expect(subject.call(order: order, canceler: user)).to be_success
+
+        expect(order.reload).to be_canceled
+        expect(store_credit.reload.amount_used).to eq(BigDecimal('0'))
+        credited = store_credit.store_credit_events.where(action: Spree::StoreCredit::CREDIT_ACTION).sum(:amount)
+        expect(credited).to eq(order.total)
+      end
+    end
+
     describe 'a payment waiting on its provider' do
       let(:order) { create(:completed_order_with_totals) }
       let!(:payment) { create(:payment, order: order, amount: order.total, status: 'requested') }

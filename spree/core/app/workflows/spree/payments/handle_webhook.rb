@@ -25,7 +25,9 @@ module Spree
 
         case action
         when :captured, :authorized then step :settle_session
-        when :failed then step :fail_session
+        when :failed
+          step :fail_session
+          step :fail_unsettled_payment
         when :canceled then step :cancel_session
         else failure(payment_session, "Unknown webhook action: #{action}")
         end
@@ -107,6 +109,31 @@ module Spree
 
       def fail_session
         payment_session.fail if payment_session.can_fail?
+      end
+
+      # A delayed method (a bank debit, a pending capture) completes its
+      # session and places the order on an authorization alone, so a failure
+      # reported afterwards fails that payment and the order owes its balance
+      # again. Captured money and a payment waiting on its provider are left
+      # alone, and the order is not canceled.
+      def fail_unsettled_payment
+        failed_payment = order.with_lock do
+          unsettled = payment_session.own_payment
+          next unless unsettled&.can_complete?
+
+          unsettled.skip_source_requirement = true if unsettled.source.blank?
+          unsettled.failure!
+          unsettled.add_gateway_processing_error(failure_reason) if failure_reason.present?
+          unsettled
+        end
+        return if failed_payment.nil?
+
+        failed_payment.publish_event('payment.capture_failed')
+        order.update_statuses! if order.is_a?(Spree::Order)
+      end
+
+      def failure_reason
+        metadata['reason'] || metadata[:reason]
       end
 
       def cancel_session

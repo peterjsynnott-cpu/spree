@@ -39,6 +39,40 @@ RSpec.describe Spree::Api::V3::Store::Carts::PaymentSessionsController, type: :c
       expect(response).to have_http_status(:not_found)
     end
 
+    it 'does not accept an inactive payment method' do
+      payment_method.update!(active: false)
+
+      post :create, params: { cart_id: order.prefixed_id, payment_method_id: payment_method.prefixed_id }
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it 'creates a payment session with a custom amount' do
+      post :create, params: { cart_id: order.prefixed_id, payment_method_id: payment_method.prefixed_id, amount: '5.00' }
+
+      expect(response).to have_http_status(:created)
+      expect(json_response['amount']).to eq('5.00')
+    end
+
+    it 'defaults the amount to the cart total minus store credits' do
+      post :create, params: { cart_id: order.prefixed_id, payment_method_id: payment_method.prefixed_id }
+
+      expect(response).to have_http_status(:created)
+      expect(json_response['amount']).to eq(Spree::Money::Rounding.format(order.total_minus_store_credits, order.currency))
+    end
+
+    ['-50.00', '0', 'abc', '5.001'].each do |amount|
+      it "refuses the amount #{amount.inspect} with invalid_money_format" do
+        expect do
+          post :create, params: { cart_id: order.prefixed_id, payment_method_id: payment_method.prefixed_id, amount: amount }
+        end.not_to change(Spree::PaymentSession, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json_response['error']['code']).to eq('invalid_money_format')
+        expect(json_response['error']['details']).to have_key('amount')
+      end
+    end
+
     it 'rejects a payment method unavailable for the cart' do
       allow_any_instance_of(payment_method.class).to receive(:available_for_order?).and_return(false)
 
@@ -155,6 +189,16 @@ RSpec.describe Spree::Api::V3::Store::Carts::PaymentSessionsController, type: :c
       expect(response).to have_http_status(:ok)
       expect(json_response['id']).to eq(payment_session.prefixed_id)
       expect(json_response['amount']).to eq('50.00')
+    end
+
+    ['-50.00', '0', 'abc'].each do |amount|
+      it "refuses the amount #{amount.inspect} with invalid_money_format" do
+        patch :update, params: { cart_id: order.prefixed_id, id: payment_session.to_param, amount: amount }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json_response['error']['code']).to eq('invalid_money_format')
+        expect(payment_session.reload.amount).to eq(order.total)
+      end
     end
 
     context 'when the cart is already completed' do

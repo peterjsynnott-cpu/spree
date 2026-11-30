@@ -6,8 +6,8 @@ module Spree
       # decimals than the field holds is answered with `invalid_money_format`
       # before anything is written. A money field checks its currency's decimals
       # when the payload names the currency beside it, and four otherwise; unit
-      # prices always allow four. Store API writes carry no amounts and are not
-      # checked here.
+      # prices always allow four. The Store API's few amounts (cart payments
+      # and payment sessions) are read with `money_param` instead.
       module StrictMoneyParams
         extend ActiveSupport::Concern
 

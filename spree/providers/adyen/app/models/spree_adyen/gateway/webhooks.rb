@@ -36,7 +36,7 @@ module SpreeAdyen
         success = item['success'].to_s == 'true'
 
         if event_code == 'AUTHORISATION'
-          authorisation_outcome(item) if success
+          authorisation_outcome(item, success)
         elsif MODIFICATION_EVENTS.key?(event_code)
           modification_outcome(MODIFICATION_EVENTS[event_code][success ? 0 : 1], item)
         elsif FAILURE_EVENTS.key?(event_code)
@@ -80,18 +80,37 @@ module SpreeAdyen
 
       # An authorisation for one of this method's sessions, checked the way a
       # synchronous completion is; one that fails the check is not acted on.
-      def authorisation_outcome(item)
-        session_id = item.dig('additionalData', 'checkoutSessionId').presence
-        return if session_id.nil?
-
-        payment_session = payment_session_class.find_by(payment_method_id: id, external_id: session_id)
+      def authorisation_outcome(item, success)
+        payment_session = notified_payment_session(item)
         return if payment_session.nil?
+        return refused_authorisation_outcome(payment_session, item) unless success
 
         result = SpreeAdyen::Result.from_notification(item)
         return if settlement_problem(payment_session, result)
 
         action = captured?(payment_session, result) ? :captured : :authorized
         { action: action, payment_session: payment_session, metadata: result.to_h }
+      end
+
+      # The HMAC does not cover additionalData, so the session the
+      # checkoutSessionId names must also carry the signed merchantReference.
+      def notified_payment_session(item)
+        session_id = item.dig('additionalData', 'checkoutSessionId').presence
+        return if session_id.nil?
+
+        payment_session = payment_session_class.find_by(payment_method_id: id, external_id: session_id)
+        reference = payment_session&.external_data&.dig('reference')
+        payment_session if reference.present? && reference == item['merchantReference']
+      end
+
+      # A refused attempt leaves the session open for the shopper to try again.
+      # Only the refusal of the attempt the order was placed on, whose PSP
+      # reference its payment carries, fails anything.
+      def refused_authorisation_outcome(payment_session, item)
+        psp_reference = item['pspReference'].presence
+        return if psp_reference.nil? || payment_session.own_payment&.metadata&.dig('adyen_psp_reference') != psp_reference
+
+        { action: :failed, payment_session: payment_session, metadata: { 'reason' => item['reason'].presence }.compact }
       end
 
       # Names the record by reference only: core's job looks it up, and waits

@@ -577,6 +577,47 @@ describe Spree::StoreCredit, type: :model do
       end
     end
 
+    context 'amount is more than earlier credits left of the capture' do
+      let(:currency) { 'USD' }
+      let(:captured_amount) { BigDecimal('100') }
+      let(:auth_code) { event_auth_code }
+      let(:amount_used) { BigDecimal('100') }
+
+      before { store_credit.credit(BigDecimal('60'), auth_code, currency) }
+
+      context 'beyond the remainder' do
+        let(:credit_amount) { BigDecimal('41') }
+
+        it 'refuses it' do
+          expect(subject).to be false
+          expect(store_credit.reload.amount_used).to eq(BigDecimal('40'))
+        end
+      end
+
+      context 'up to the remainder' do
+        let(:credit_amount) { BigDecimal('40') }
+
+        it 'credits it' do
+          expect(subject).to be true
+          expect(store_credit.reload.amount_used).to eq(BigDecimal('0'))
+        end
+      end
+
+      context 'when the earlier credit went to a new allocation' do
+        let(:credit_amount) { BigDecimal('41') }
+
+        before { Spree::Config[:credit_to_new_allocation] = true }
+
+        it 'still counts it' do
+          store_credit.credit(BigDecimal('20'), auth_code, currency)
+
+          expect(Spree::StoreCredit.last.amount).to eq(BigDecimal('20'))
+          expect(subject).to be false
+          expect(store_credit.amount_uncredited(auth_code)).to eq(BigDecimal('20'))
+        end
+      end
+    end
+
     context 'amount is successfully credited' do
       let(:currency) { 'USD' }
       let(:credit_amount) { 5.0 }

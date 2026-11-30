@@ -48,8 +48,9 @@ module Spree
           rescue ActiveRecord::RecordNotFound
             head :not_found
           rescue StandardError => e
+            # Not 200: nothing was queued, so the provider must send it again.
             Rails.error.report(e, source: 'spree.webhooks.payments')
-            head :ok
+            head :internal_server_error
           end
 
           private

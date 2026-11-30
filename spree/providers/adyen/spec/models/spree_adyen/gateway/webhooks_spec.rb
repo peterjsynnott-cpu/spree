@@ -52,7 +52,8 @@ RSpec.describe SpreeAdyen::Gateway, 'webhooks' do
   describe 'AUTHORISATION' do
     let!(:session) do
       create(:adyen_payment_session, owner: order, payment_method: gateway, amount: order.total,
-                                     external_id: 'CS0000000000SESSION', external_data: { 'manual_capture' => false })
+                                     external_id: 'CS0000000000SESSION',
+                                     external_data: { 'manual_capture' => false, 'reference' => 'cart_reference-1' })
     end
 
     it 'settles the session as captured, with the report as metadata' do
@@ -63,13 +64,41 @@ RSpec.describe SpreeAdyen::Gateway, 'webhooks' do
     end
 
     it 'settles as authorized when the session asked Adyen to hold the money' do
-      session.update!(external_data: { 'manual_capture' => true })
+      session.update!(external_data: session.external_data.merge('manual_capture' => true))
 
       expect(parse(webhook('authorisation'))[:action]).to eq(:authorized)
     end
 
-    it 'does not act on a refused attempt' do
+    it 'does not act on a refused attempt the shopper can still retry' do
       expect(parse(webhook('authorisation', success: 'false'))).to be_nil
+    end
+
+    it 'fails the session when the attempt the order was placed on is refused, with the reason' do
+      payment = create(:payment, order: order, payment_method: gateway, response_code: session.external_id, amount: order.total,
+                                 status: 'pending', source: nil, skip_source_requirement: true,
+                                 metadata: { 'adyen_psp_reference' => 'PSPAUTH000000001' })
+
+      expect(parse(webhook('authorisation', success: 'false', reason: 'Insufficient funds'))).to eq(
+        action: :failed, payment_session: session, metadata: { 'reason' => 'Insufficient funds' }
+      )
+
+      payment.update_columns(metadata: { 'adyen_psp_reference' => 'PSPOTHERATTEMPT1' })
+      expect(parse(webhook('authorisation', success: 'false'))).to be_nil
+    end
+
+    it 'does not act on a session whose reference the signed merchantReference does not match' do
+      other_order = create(:order_with_line_items, store: store)
+      create(:adyen_payment_session, owner: other_order, payment_method: gateway, amount: order.total,
+                                     external_id: 'CS0000000000OTHER', external_data: { 'reference' => 'cart_other-1' })
+
+      expect(parse(webhook('authorisation', additionalData: { 'checkoutSessionId' => 'CS0000000000OTHER' }))).to be_nil
+      expect(parse(webhook('authorisation', success: 'false', additionalData: { 'checkoutSessionId' => 'CS0000000000OTHER' }))).to be_nil
+    end
+
+    it 'does not act on a session that recorded no reference' do
+      session.update!(external_data: { 'manual_capture' => false })
+
+      expect(parse(webhook('authorisation'))).to be_nil
     end
 
     it 'does not act on an authorisation without a session id' do

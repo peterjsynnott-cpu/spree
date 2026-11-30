@@ -89,12 +89,12 @@ RSpec.describe Spree::Api::V3::Webhooks::PaymentsController, type: :controller d
           .and_raise(StandardError, 'unexpected')
       end
 
-      it 'returns ok to prevent gateway retries' do
+      it 'reports it and returns a server error, so the gateway retries' do
         expect(Rails.error).to receive(:report).with(kind_of(StandardError), hash_including(source: 'spree.webhooks.payments'))
 
         post :create, params: { payment_method_id: payment_method.prefixed_id }
 
-        expect(response).to have_http_status(:ok)
+        expect(response).to have_http_status(:internal_server_error)
       end
     end
 

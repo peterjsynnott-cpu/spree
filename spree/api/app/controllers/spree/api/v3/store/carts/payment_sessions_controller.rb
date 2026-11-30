@@ -30,6 +30,8 @@ module Spree
 
             # POST /api/v3/store/carts/:cart_id/payment_sessions
             def create
+              amount = amount_param
+
               with_order_lock do
                 payment_method = current_store.payment_methods.active.storefront_visible.
                                  find_by_prefix_id!(permitted_params[:payment_method_id])
@@ -44,7 +46,7 @@ module Spree
 
                 @payment_session = payment_method.create_payment_session(
                   order: @cart,
-                  amount: permitted_params[:amount],
+                  amount: amount,
                   external_data: permitted_params[:external_data] || {}
                 )
 
@@ -63,12 +65,14 @@ module Spree
 
             # PATCH /api/v3/store/carts/:cart_id/payment_sessions/:id
             def update
+              amount = amount_param
+
               with_order_lock do
                 @payment_session.reload
 
                 @payment_session.payment_method.update_payment_session(
                   payment_session: @payment_session,
-                  amount: permitted_params[:amount],
+                  amount: amount,
                   external_data: permitted_params[:external_data] || {}
                 )
 
@@ -120,6 +124,13 @@ module Spree
             end
 
             private
+
+            def amount_param
+              amount = money_param(:amount, @cart.currency)
+              raise Spree::Money::InvalidFormat.new('must be greater than 0', field: :amount) unless amount.nil? || amount.positive?
+
+              amount
+            end
 
             def set_payment_session
               @payment_session = @cart.payment_sessions.find_by_prefix_id(params[:id]) ||

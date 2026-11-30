@@ -283,6 +283,42 @@ describe Spree::PaymentMethod::StoreCredit do
       end
     end
 
+    context 'after a refund' do
+      let(:captured_amount) { BigDecimal('50') }
+
+      it 'credits back the full capture when nothing was refunded' do
+        expect(subject.success?).to be true
+        expect(store_credit.reload.amount_used).to eq(BigDecimal('0'))
+      end
+
+      it 'credits back only what a partial refund left' do
+        store_credit.credit(BigDecimal('20'), auth_code, store_credit.currency)
+
+        expect(subject.success?).to be true
+        expect(store_credit.reload.amount_used).to eq(BigDecimal('0'))
+        credited = Spree::StoreCreditEvent.where(action: Spree::StoreCredit::CREDIT_ACTION, authorization_code: auth_code)
+        expect(credited.pluck(:amount)).to contain_exactly(BigDecimal('20'), BigDecimal('30'))
+      end
+
+      it 'credits nothing and succeeds when the refund gave everything back' do
+        store_credit.credit(captured_amount, auth_code, store_credit.currency)
+
+        expect { expect(subject.success?).to be true }.not_to change(Spree::StoreCreditEvent, :count)
+        expect(store_credit.reload.amount_used).to eq(BigDecimal('0'))
+      end
+
+      context 'with credit_to_new_allocation' do
+        before { Spree::Config[:credit_to_new_allocation] = true }
+
+        it 'allocates only what a partial refund left' do
+          store_credit.credit(BigDecimal('20'), auth_code, store_credit.currency)
+
+          expect { expect(subject.success?).to be true }.to change(Spree::StoreCredit, :count).by(1)
+          expect(Spree::StoreCredit.last.amount).to eq(BigDecimal('30'))
+        end
+      end
+    end
+
     context 'store credit event not found' do
       subject do
         described_class.new.cancel('INVALID')
