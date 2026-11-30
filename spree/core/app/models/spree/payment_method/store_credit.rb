@@ -93,7 +93,9 @@ module Spree
     end
 
     # Credit goes back to the customer's balance rather than a card, so this
-    # is a release rather than a refund and `refund:` does not apply.
+    # is a release rather than a refund and `refund:` does not apply. Only
+    # what refunds have not already given back is credited, and a capture
+    # refunded in full cancels as a no-op so the order still settles.
     def cancel(auth_code, _payment = nil, refund: true)
       store_credit_event = StoreCreditEvent.find_by(authorization_code: auth_code,
                                                     action: Spree::StoreCredit::CAPTURE_ACTION)
@@ -102,10 +104,11 @@ module Spree
       if !store_credit_event || !store_credit
         handle_action(nil, :cancel, false)
       else
-        action = lambda do |store_credit|
-          store_credit.credit(store_credit_event.amount, auth_code, store_credit.currency)
+        action = lambda do |locked_store_credit|
+          outstanding = locked_store_credit.amount_uncredited(auth_code)
+          outstanding.zero? || locked_store_credit.credit(outstanding, auth_code, locked_store_credit.currency)
         end
-        handle_action(action, :cancel, auth_code)
+        handle_action_call(store_credit, action, :cancel, auth_code)
       end
     end
 

@@ -207,7 +207,7 @@ module Spree
       if currency != order_currency # sanity check to make sure the order currency hasn't changed since the auth
         errors.add(:base, :currency_mismatch, message: I18n.t('spree.store_credit_payment_method.currency_mismatch'))
         false
-      elsif capture_event && amount <= capture_event.amount
+      elsif capture_event && amount <= capture_event.amount - credited_amount(authorization_code)
         action_attributes = {
           action: CREDIT_ACTION,
           action_amount: amount,
@@ -221,6 +221,18 @@ module Spree
                    message: I18n.t('spree.store_credit_payment_method.unable_to_credit', auth_code: authorization_code))
         false
       end
+    end
+
+    # What a capture can still give back: its amount less every credit already
+    # issued against it, including credits written to a new allocation.
+    #
+    # @param authorization_code [String]
+    # @return [BigDecimal]
+    def amount_uncredited(authorization_code)
+      capture_event = store_credit_events.find_by(action: CAPTURE_ACTION, authorization_code: authorization_code)
+      return BigDecimal('0') unless capture_event
+
+      [capture_event.amount - credited_amount(authorization_code), BigDecimal('0')].max
     end
 
     def actions
@@ -262,6 +274,12 @@ module Spree
     end
 
     private
+
+    # With credit_to_new_allocation the credit event belongs to the new
+    # allocation, not to this record, so it is looked up by code alone.
+    def credited_amount(authorization_code)
+      Spree::StoreCreditEvent.where(action: CREDIT_ACTION, authorization_code: authorization_code).sum(:amount)
+    end
 
     def create_credit_record(amount, action_attributes = {})
       # Setting credit_to_new_allocation to true will create a new allocation anytime #credit is called
