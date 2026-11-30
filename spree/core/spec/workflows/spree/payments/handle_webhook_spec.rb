@@ -154,6 +154,52 @@ RSpec.describe Spree::Payments::HandleWebhook do
 
         expect(order.reload.completed_at).to be_nil
       end
+
+      # A delayed-notification bank places the order on an authorization
+      # alone; its failure arrives after the session completed.
+      context 'when the order was placed on an authorization' do
+        let(:payment) { order.payments.last }
+
+        before do
+          subject.call(payment_method: payment_method, action: :authorized, payment_session: payment_session)
+        end
+
+        def deliver_failure
+          subject.call(
+            payment_method: payment_method, action: :failed, payment_session: payment_session.reload,
+            metadata: { 'reason' => 'Insufficient funds' }
+          )
+        end
+
+        it 'fails the payment, records the reason and leaves a balance due' do
+          expect(order.reload.payment_state).to eq('authorized')
+          allow(Spree::Events).to receive(:enabled?).and_return(true)
+          allow(Spree::Events).to receive(:publish)
+
+          expect(deliver_failure).to be_success
+
+          expect(payment.reload).to be_failed
+          expect(payment.gateway_processing_error_messages).to include('Insufficient funds')
+          expect(Spree::Events).to have_received(:publish).with('payment.capture_failed', anything, anything)
+          expect(order.reload.payment_state).to eq('none')
+          expect(order).to be_completed
+          expect(payment_session.reload).to be_completed
+        end
+
+        it 'changes nothing on a repeat delivery' do
+          deliver_failure
+
+          expect { expect(deliver_failure).to be_success }.
+            not_to(change { [payment.reload.updated_at, payment.gateway_processing_error_messages] })
+        end
+
+        it 'leaves a captured payment alone' do
+          subject.call(payment_method: payment_method, action: :captured, payment_session: payment_session.reload)
+
+          expect(payment.reload).to be_completed
+          expect { deliver_failure }.not_to(change { [payment.reload.status, payment.updated_at, order.reload.payment_state] })
+        end
+      end
     end
 
     context 'with :canceled action' do

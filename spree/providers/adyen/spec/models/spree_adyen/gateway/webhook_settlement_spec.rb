@@ -32,13 +32,27 @@ RSpec.describe SpreeAdyen::Gateway, 'webhook settlement' do
 
   it 'settles the session from a signed authorisation, with the PSP reference on the payment' do
     session = create(:adyen_payment_session, owner: order, payment_method: gateway, amount: order.total,
-                                             external_id: 'CS0000000000SESSION', external_data: { 'manual_capture' => true })
+                                             external_id: 'CS0000000000SESSION',
+                                             external_data: { 'manual_capture' => true, 'reference' => 'cart_reference-1' })
 
     deliver('authorisation')
 
     payment = session.reload.payment
     expect(payment).to be_pending
     expect(payment.metadata['adyen_psp_reference']).to eq('PSPAUTH000000001')
+  end
+
+  it 'fails the pending payment when Adyen later refuses the authorisation it was placed on' do
+    session = create(:adyen_payment_session, owner: order, payment_method: gateway, amount: order.total,
+                                             external_id: 'CS0000000000SESSION',
+                                             external_data: { 'manual_capture' => true, 'reference' => 'cart_reference-1' })
+    deliver('authorisation')
+
+    deliver('authorisation', success: 'false', reason: 'Refused')
+
+    payment = session.reload.payment
+    expect(payment).to be_failed
+    expect(payment.gateway_processing_error_messages).to include('Refused')
   end
 
   context 'with a payment Phases 9 and 10 left waiting' do
