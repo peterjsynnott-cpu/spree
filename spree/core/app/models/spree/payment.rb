@@ -474,7 +474,7 @@ module Spree
       by_status, awaiting = sibling_amounts(others)
       captured = others.where(status: 'completed')
       owed = fresh_order.total - by_status.fetch('completed', 0) - awaiting +
-             Spree::Refund.where(payment_id: captured.select(:id)).sum(:amount) - fresh_order.returned_items_refund_total
+             Spree::Refund.not_failed.where(payment_id: captured.select(:id)).sum(:amount) - fresh_order.returned_items_refund_total
       if including_in_flight
         owed -= by_status.fetch('pending', 0) + by_status.fetch('processing', 0)
       elsif including_processing

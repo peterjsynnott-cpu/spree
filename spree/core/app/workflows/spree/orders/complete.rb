@@ -311,7 +311,7 @@ module Spree
       def payment_covered?
         order.payments.reset
         live = order.payments.valid.where(status: %w[pending processing completed])
-        refunded = Spree::Refund.where(payment_id: order.payments.where(status: 'completed').select(:id)).sum(:amount) -
+        refunded = Spree::Refund.not_failed.where(payment_id: order.payments.where(status: 'completed').select(:id)).sum(:amount) -
                    order.returned_items_refund_total
         live.sum(:amount) - refunded >= order.amount_due_at_checkout
       end

@@ -75,6 +75,20 @@ module Spree
       expect(top_up.reload.status).to be_in(%w[pending completed])
     end
 
+    it 'leaves a payment uncharged when the refund on a captured one failed' do
+      draft = create(:order_with_line_items, store: store)
+      draft.update_columns(status: 'draft', completed_at: nil)
+      check_method = create(:check_payment_method, store: store)
+      captured = create(:payment, order: draft, payment_method: check_method, amount: draft.total, status: 'completed', response_code: nil)
+      create(:refund, payment: captured, amount: 10).update_column(:status, 'failed')
+      spare = create(:payment, order: draft, payment_method: check_method, amount: 10, response_code: nil)
+
+      result = described_class.call(order: draft)
+
+      expect(result).to be_success
+      expect(spare.reload).to be_checkout
+    end
+
     it 'leaves a payment uncharged once the others cover the order' do
       draft = create(:order_with_line_items, store: store)
       draft.update_columns(status: 'draft', completed_at: nil)

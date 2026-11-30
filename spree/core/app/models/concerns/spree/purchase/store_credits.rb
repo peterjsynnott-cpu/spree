@@ -20,7 +20,7 @@ module Spree
       #
       # @return [BigDecimal]
       def total_available_store_credit
-        return 0.0 unless customer
+        return BigDecimal('0') unless customer
 
         customer.total_available_store_credit(currency, store)
       end
@@ -52,7 +52,7 @@ module Spree
         if completed? || payments.valid.any?
           total_applied_store_credit
         else
-          [total, customer.try(:total_available_store_credit) || 0.0].min
+          [total, customer.try(:total_available_store_credit) || BigDecimal('0')].min
         end
       end
 

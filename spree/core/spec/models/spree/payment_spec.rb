@@ -1422,6 +1422,17 @@ describe Spree::Payment, type: :model do
   describe '#amount_owed_by_order' do
     let(:payment) { create(:payment, order: order, payment_method: gateway, source: card, status: 'pending', amount: 50) }
 
+    it 'owes again what refunds gave back, but not what a failed refund kept' do
+      other_order = create(:order, store: store, total: 100)
+      captured = create(:payment, order: other_order, payment_method: gateway, source: card, status: 'completed', amount: 100)
+      create(:refund, payment: captured, amount: 10)
+      create(:refund, payment: captured, amount: 5).update_column(:status, nil)
+      create(:refund, payment: captured, amount: 30).update_column(:status, 'failed')
+      top_up = create(:payment, order: other_order, payment_method: gateway, source: card, status: 'checkout', amount: 50)
+
+      expect(top_up.amount_owed_by_order(including_in_flight: true)).to eq(BigDecimal('15'))
+    end
+
     it 'counts a sibling waiting on its provider by what it asked to capture, once' do
       sibling = create(:payment, order: order, payment_method: gateway, source: card, status: 'requested', amount: 100)
       sibling.capture_events.create!(amount: 40, status: 'requested')
